@@ -20,6 +20,11 @@
   };
   horloge(); setInterval(horloge, 60000); document.addEventListener('visibilitychange', () => { if (!document.hidden) horloge(); });
 
+  // Un rayon s'ouvre en plein écran ; le bouton retour du téléphone le referme
+  $$('[data-rayon]').forEach(b => b.addEventListener('click', () => { $('#rayon-' + b.dataset.rayon).showModal(); history.pushState({ rayon: 1 }, ''); }));
+  $$('dialog').forEach(d => { $('[data-ferme-rayon]', d).addEventListener('click', () => d.close()); d.addEventListener('close', () => { if (history.state?.rayon) history.back(); }); });
+  addEventListener('popstate', () => $('dialog[open]')?.close());
+
   if (!anime) return;
   const vitrine = $('#vitrine'), piste = $('.piste');
   piste.removeAttribute('tabindex'); // seulement utile quand la vitrine se fait défiler à la main
@@ -28,14 +33,15 @@
 
   // La pancarte se balance quand on la touche
   const pancarte = $('#pancarte'); let elan;
-  pancarte.addEventListener('pointerdown', e => {
-    const r = pancarte.getBoundingClientRect(), s = e.clientX < r.left + r.width / 2 ? 1 : -1, t = new DOMMatrix(getComputedStyle(pancarte).transform), ici = Math.atan2(t.b, t.a) * 180 / Math.PI; elan?.cancel(); // repart de sa position
+  const balance = s => {
+    const t = new DOMMatrix(getComputedStyle(pancarte).transform), ici = Math.atan2(t.b, t.a) * 180 / Math.PI; elan?.cancel(); // repart de sa position
     elan = pancarte.animate([ici, 12 * s, -6 * s, 2 * s, 0].map(d => ({ transform: `rotate(${d}deg)`, easing: 'ease-in-out' })), 600);
-  });
+  };
+  pancarte.addEventListener('pointerdown', e => { const r = pancarte.getBoundingClientRect(); balance(e.clientX < r.left + r.width / 2 ? 1 : -1); });
 
   // Miettes sous le doigt, sur les pains et les gâteaux
   document.addEventListener('click', e => {
-    if (!e.target.closest('[data-miettes]') || e.target.closest('a')) return;
+    if (!e.target.closest('[data-miettes]') || e.target.closest('a,button')) return;
     for (let i = 0; i < 14; i++) {
       const m = document.createElement('span'), t = 4 + Math.random() * 9, x = e.clientX, y = e.clientY, dx = (Math.random() - .5) * 150, haut = 20 + Math.random() * 50;
       m.className = 'miette'; m.style.cssText = `width:${t}px;height:${t * .8}px;background:${['#c98a45', '#a8642a', '#e0b070', '#8a4d1f'][i % 4]}`; document.body.append(m);
@@ -62,20 +68,24 @@
   };
   const nRue = Number($('#rue').dataset.vues), Rue = suite('rue', nRue), Coupe = suite('coupe', 50);
   const rue = $('#rue'), coupe = $('#coupe'), sortie = $('#sortie'), A = toile(rue, Rue, 0), B = toile(coupe, Coupe, 0), D = toile(sortie, Rue, nRue - 1);
-  // au chargement, une vue sur quatre ; le reste au premier geste
-  const debut = () => Rue.charge(4); document.readyState === 'complete' ? debut() : addEventListener('load', debut);
-  addEventListener('scroll', () => Rue.charge(), { once: true, passive: true });
+  // les vues de la rue partent au premier geste, pendant que le papier se soulève : une sur quatre d'abord
+  addEventListener('scroll', () => { Rue.charge(4); Rue.charge(); }, { once: true, passive: true });
   // les photos du comptoir partent hors écran : sans cela le navigateur les demanderait trop tard
   ScrollTrigger.create({ trigger: vitrine, start: 'top 250%', once: true, onEnter: () => $$('img', vitrine).forEach(i => { i.loading = 'eager'; }) });
   ScrollTrigger.create({ trigger: vitrine, start: 'top top', once: true, onEnter: () => Coupe.charge() });
 
-  const lien = section => gsap.timeline({ defaults: { ease: 'none' }, scrollTrigger: { trigger: section, start: 'top top', end: 'bottom bottom', scrub: .35 } });
+  const papier = $('#ouverture'), leve = () => papier.offsetHeight * .9;
+  const lien = (section, start = 'top top') => gsap.timeline({ defaults: { ease: 'none' }, scrollTrigger: { trigger: section, start, end: 'bottom bottom', scrub: .35 } });
   // Une étiquette se plante par la pointe ; elle ne ressort plus
   const plante = (liste, st) => { gsap.set(liste, { scale: .85, rotation: -9 }); ScrollTrigger.create({ once: true, ...st, onEnter: () => gsap.to(liste, { opacity: 1, scale: 1, rotation: 0, duration: .55, ease: 'back.out(2.2)', stagger: .07 }) }); };
-  const part = (section, q) => ({ trigger: section, start: () => `top+=${Math.round((section.offsetHeight - innerHeight) * q)} top` });
+  const part = (section, q) => ({ trigger: section, start: () => { const d = section === rue ? leve() : 0; return `top+=${Math.round(d + (section.offsetHeight - innerHeight - d) * q)} top`; } });
 
   // On pousse la porte : les deux mots s'écartent comme deux battants
-  lien(rue).to('h1 span:first-child', { x: () => -innerWidth, duration: .2 }, 0).to('h1 span+span', { x: () => innerWidth, duration: .2 }, 0).to('#pancarte, .pied', { autoAlpha: 0, duration: .07 }, .03)
+  // Le papier se soulève, les produits montent à des vitesses différentes ; la pancarte bouge quand la façade apparaît
+  $$('.tas picture').forEach((p, i) => gsap.to(p, { y: () => -innerHeight * [.05, .1, .16, .24, .3, .38][i], ease: 'none', scrollTrigger: { trigger: papier, start: 'top top', end: 'bottom top', scrub: true, invalidateOnRefresh: true } }));
+  ScrollTrigger.create({ trigger: papier, start: 'bottom 35%', once: true, onEnter: () => balance(1) });
+  $('.pied a').addEventListener('focus', () => { if (scrollY < leve() * .6) scrollTo({ top: leve() * .8, behavior: 'instant' }); });  // au clavier, le lien est sous le papier
+  lien(rue, () => `top+=${leve()} top`).to('#mot span:first-child', { x: () => -innerWidth, duration: .2 }, 0).to('#mot span+span', { x: () => innerWidth, duration: .2 }, 0).to('#pancarte, .pied', { autoAlpha: 0, duration: .07 }, .03)
     .to(A.etat, { i: nRue - 1, duration: .72, onUpdate: A.dessine }, 0)
     .to('.arrivee', { autoAlpha: 1, duration: .08 }, .68).to('.arrivee .fond', { scale: 1.06, transformOrigin: '50% 60%', duration: .32 }, .68).fromTo('#bonjour', { opacity: 0, y: 60 }, { opacity: 1, y: 0, duration: .08 }, .76);
   plante($$('.arrivee .pique'), part(rue, .82));
@@ -111,6 +121,6 @@
   ScrollTrigger.addEventListener('refresh', () => { if (innerWidth === large) return; large = innerWidth; if (place) scrollTo(0, place[0].offsetTop + place[1] * course(place[0])); });
 
   const tete = $('header');
-  [['#vitrine', 'plein', 60], ['#coupe', 'plein', 60], ['#brunch', 'plein', 60], ['#carte', 'plein', 60], ['#venir', 'plein', 320]].forEach(([t, c, a]) => ScrollTrigger.create({ trigger: t, start: `top ${a}px`, end: t === '#venir' ? () => ScrollTrigger.maxScroll(window) + 10 : `bottom ${a}px`, toggleClass: { targets: tete, className: c } }));
+  [['#ouverture', 'ouvre', 60], ['#vitrine', 'plein', 60], ['#coupe', 'plein', 60], ['#brunch', 'plein', 60], ['#carte', 'plein', 60], ['#venir', 'plein', 320]].forEach(([t, c, a]) => ScrollTrigger.create({ trigger: t, start: `top ${a}px`, end: t === '#venir' ? () => ScrollTrigger.maxScroll(window) + 10 : `bottom ${a}px`, toggleClass: { targets: tete, className: c } }));
   document.fonts.ready.then(() => { ScrollTrigger.sort(); ScrollTrigger.refresh(); if (location.hash.length > 1) document.getElementById(location.hash.slice(1))?.scrollIntoView(); });
 })();
